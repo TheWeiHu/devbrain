@@ -97,3 +97,31 @@ func TestTokenRowJSON(t *testing.T) {
 		t.Errorf("sidecar row:\ngot  %s\nwant %s", got, want)
 	}
 }
+
+// headless: only `claude -p` transcripts (entrypoint "sdk-cli") are skipped
+// from the prompt log; interactive and SDK-app sessions stay, and the env
+// override logs everything.
+func TestHeadless(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, entry string) string {
+		p := filepath.Join(dir, name)
+		line := `{"type":"user","entrypoint":"` + entry + `","message":{"role":"user","content":"hi"}}` + "\n"
+		if err := os.WriteFile(p, []byte(line), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	cases := map[string]bool{"sdk-cli": true, "cli": false, "sdk-ts": false}
+	for entry, want := range cases {
+		if got := headless(write(entry+".jsonl", entry)); got != want {
+			t.Errorf("headless(%s) = %v, want %v", entry, got, want)
+		}
+	}
+	if headless(filepath.Join(dir, "missing.jsonl")) {
+		t.Error("missing file should not count as headless")
+	}
+	t.Setenv("DEVBRAIN_CAPTURE_HEADLESS", "1")
+	if headless(filepath.Join(dir, "sdk-cli.jsonl")) {
+		t.Error("DEVBRAIN_CAPTURE_HEADLESS=1 should log headless runs")
+	}
+}
