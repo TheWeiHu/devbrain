@@ -558,14 +558,19 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 		doneSessions[sid] = true // transcript is authoritative -> history fallback skips it
+		// Headless `claude -p` runs (scripted checkers, pipelines) can number
+		// thousands a day; their prompts would swamp the log the brain and
+		// dashboard read. Keep their token rows (spend stays attributed) but
+		// leave their prompts out of the log.
+		skipLog := headless(seenSid[sid])
 		for _, t := range turns {
-			if !liveDays[[2]string{sid, t.dt.Format("2006-01-02")}] {
+			if !skipLog && !liveDays[[2]string{sid, t.dt.Format("2006-01-02")}] {
 				addEntry(t.cwd, sid, t.dt, t.prompt, t.respDT, t.summary, t.meta)
 			}
 			if t.input != 0 || t.output != 0 || t.cacheCreate != 0 || t.cacheRd != 0 {
 				key, _ := routeRec(t.cwd)
 				claudeReplace[[2]string{tokenScope(key), sid}] = true
-				auto := t.auto || nsPathRe.MatchString(t.cwd) || workerRe.MatchString(t.cwd)
+				auto := skipLog || t.auto || nsPathRe.MatchString(t.cwd) || workerRe.MatchString(t.cwd)
 				addToken(key, tokenRow{
 					ts: t.respDT.Format("2006-01-02T15:04:05Z"), session: sid,
 					model: t.model, in: t.input, out: t.output,
@@ -1064,6 +1069,24 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "Next: run /distill (or /continue) per project to fold this into searchable brain pages.")
 	}
 	return 0
+}
+
+var entrypointRe = regexp.MustCompile(`"entrypoint":"([^"]*)"`)
+
+// headless reports whether a Claude transcript came from a non-interactive
+// `claude -p` run (entrypoint "sdk-cli"). Interactive sessions are "cli" and
+// SDK apps such as Paradev are "sdk-ts", so both stay logged.
+// DEVBRAIN_CAPTURE_HEADLESS=1 logs headless runs too.
+func headless(path string) bool {
+	if os.Getenv("DEVBRAIN_CAPTURE_HEADLESS") != "" {
+		return false
+	}
+	head, err := readHeadRunes(path, 16<<10)
+	if err != nil {
+		return false
+	}
+	m := entrypointRe.FindStringSubmatch(head)
+	return m != nil && m[1] == "sdk-cli"
 }
 
 // anyFreshGlob reports whether any file matching pattern passes the fresh
